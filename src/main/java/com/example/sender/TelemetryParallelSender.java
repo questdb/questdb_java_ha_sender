@@ -38,8 +38,8 @@ public class TelemetryParallelSender {
     private static final int DEFAULT_DELAY_MS = 50;
     private static final int DEFAULT_NUM_SENDERS = 10;
     private static final int DEFAULT_RETRY_TIMEOUT = 360000;
-    // New default CSV for Cisco baseline
-    private static final String DEFAULT_CSV = "./cisco_baseline_500gbps.csv";
+    // The Cisco baseline telemetry sample tracked in this repo (gzip is detected by extension)
+    private static final String DEFAULT_CSV = "./cisco_baseline_500gbps.csv.gz";
     private static final boolean DEFAULT_TIMESTAMP_FROM_FILE = false;
     private static final long DEFAULT_SECONDS_OFFSET = 0L;
 
@@ -523,7 +523,7 @@ public class TelemetryParallelSender {
                     msg = "auth failed for " + host;
                     break;
                 // NOTE: no RECONNECT_BUDGET_EXHAUSTED case on purpose. That kind was dropped from
-                // the client's SenderConnectionEvent.Kind in newer builds (e.g. 1.3.6-SNAPSHOT), so
+                // the client's SenderConnectionEvent.Kind in newer builds (1.3.6 and later), so
                 // switching on it fails to compile there. If a client still emits it, the default
                 // branch below narrates it generically.
                 case DISCONNECTED:

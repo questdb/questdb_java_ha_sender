@@ -8,17 +8,27 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Path to a c-questdb-client checkout (v7.0.0+ / main, with QWP + egress).
-# Override with -DQUESTDB_CLIENT_DIR=/path/to/c-questdb-client.
-set(QUESTDB_CLIENT_DIR "/Users/j/prj/questdb/c-questdb-client"
-    CACHE PATH "c-questdb-client checkout")
+# The C/C++ client. By default the release tag below is fetched from GitHub. To build
+# against a local checkout instead, pass -DQUESTDB_CLIENT_DIR=/path/to/c-questdb-client.
+set(QUESTDB_CLIENT_VERSION "7.3.0" CACHE STRING "c-questdb-client release tag to fetch")
+set(QUESTDB_CLIENT_DIR "" CACHE PATH "Optional local c-questdb-client checkout")
 
-# The egress reader (query client / probe) needs the reader surface, and the probe
-# uses tls_verify=unsafe_off; enable both cargo features via the client's CMake options.
-set(QUESTDB_ENABLE_READER ON CACHE BOOL "" FORCE)
+# The probe uses tls_verify=unsafe_off, so keep that escape hatch compiled in. (The egress
+# reader that the probe queries through is always part of the C ABI.)
 set(QUESTDB_ENABLE_INSECURE_SKIP_VERIFY ON CACHE BOOL "" FORCE)
 
-add_subdirectory(${QUESTDB_CLIENT_DIR} ${CMAKE_BINARY_DIR}/questdb_client_build)
+if(QUESTDB_CLIENT_DIR)
+    add_subdirectory(${QUESTDB_CLIENT_DIR} ${CMAKE_BINARY_DIR}/questdb_client_build)
+else()
+    include(FetchContent)
+    FetchContent_Declare(
+        questdb_client
+        GIT_REPOSITORY https://github.com/questdb/c-questdb-client.git
+        GIT_TAG ${QUESTDB_CLIENT_VERSION}
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(questdb_client)
+    set(QUESTDB_CLIENT_DIR ${questdb_client_SOURCE_DIR})
+endif()
 
 find_package(ZLIB REQUIRED)
 

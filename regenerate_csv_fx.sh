@@ -7,7 +7,7 @@
 #
 # We ALWAYS export from the demo box (https://demo.questdb.io): it is continuously
 # ingesting, so every export is a fresh, recent-price snapshot. You then recreate
-# the table locally from the CSV for internal demos.
+# the table locally from the CSV for demos.
 #
 # Two schema notes about fx_trades vs the sender's fixed `trades` schema:
 #   * Its size column is `quantity`, so the query aliases `quantity AS amount` to

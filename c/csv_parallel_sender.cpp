@@ -14,7 +14,8 @@
 // flush() calls at the same boundaries as the Java/Rust ports.
 
 #include <questdb/ingress/line_sender.hpp>
-#include <questdb/egress/line_reader.hpp>
+#include <questdb/ingress/qwp_sender.hpp>
+#include <questdb/egress/qwp_reader.hpp>
 
 #include <zlib.h>
 
@@ -276,53 +277,70 @@ void run_worker(unsigned worker_id, uint64_t total_events, const Args& args,
         args.rate > 0 ? 1'000'000'000.0 * args.num_senders / static_cast<double>(args.rate) : 0.0;
     const bool rate_limited = interval_nanos > 0.0;
 
-    auto sender = qi::line_sender::from_conf(qi::utf8_view{build_ingest_conf(args, worker_id)});
-    auto buffer = sender.new_buffer();
     const size_t n = rows.size();
     uint64_t sent = 0;
     const auto pace_start = std::chrono::steady_clock::now();
 
-    for (uint64_t i = 0; i < total_events; ++i) {
-        const TradeRow& r = rows[i % n];
-        std::string trade_id = std::to_string(worker_id) + "-" + std::to_string(i + 1);
-        buffer.table("trades"_tn)
-            .symbol("symbol"_cn, qi::utf8_view{r.symbol})
-            .symbol("side"_cn, qi::utf8_view{r.side})
-            .column("price"_cn, r.price)
-            .column("amount"_cn, r.amount)
-            .column("trade_id"_cn, qi::utf8_view{trade_id});
+    // The row loop is shared by both sender kinds below; `flush` publishes the buffer.
+    auto send_rows = [&](qi::line_sender_buffer& buffer, auto&& flush) {
+        for (uint64_t i = 0; i < total_events; ++i) {
+            const TradeRow& r = rows[i % n];
+            std::string trade_id = std::to_string(worker_id) + "-" + std::to_string(i + 1);
+            buffer.table("trades"_tn)
+                .symbol("symbol"_cn, qi::utf8_view{r.symbol})
+                .symbol("side"_cn, qi::utf8_view{r.side})
+                .column("price"_cn, r.price)
+                .column("amount"_cn, r.amount)
+                .column("trade_id"_cn, qi::utf8_view{trade_id});
 
-        if (args.timestamp_from_file)
-            buffer.at(qi::timestamp_nanos{r.ts_nanos + args.seconds_offset * 1'000'000'000});
-        else if (args.seconds_offset != 0)
-            buffer.at(qi::timestamp_nanos{now_nanos() + args.seconds_offset * 1'000'000'000});
-        else if (per_row)
-            buffer.at(qi::timestamp_nanos::now());
-        else
-            buffer.at_now();
+            if (args.timestamp_from_file)
+                buffer.at(qi::timestamp_nanos{r.ts_nanos + args.seconds_offset * 1'000'000'000});
+            else if (args.seconds_offset != 0)
+                buffer.at(qi::timestamp_nanos{now_nanos() + args.seconds_offset * 1'000'000'000});
+            else if (per_row)
+                buffer.at(qi::timestamp_nanos::now());
+            else
+                buffer.at_now();
 
-        ++sent;
-        total_sent.fetch_add(1, std::memory_order_relaxed);
-        if (sent % commit_every == 0) sender.flush(buffer);
-        if (rate_limited) {
-            // Deadline for the row just sent (sent is 1-based). Sleep only while ahead of
-            // schedule; the 1ms floor coalesces many rows into one sleep at high rates.
-            const uint64_t target_nanos = static_cast<uint64_t>(sent * interval_nanos);
-            const uint64_t elapsed_nanos = static_cast<uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - pace_start)
-                    .count());
-            if (target_nanos > elapsed_nanos) {
-                const uint64_t sleep_nanos = target_nanos - elapsed_nanos;
-                if (sleep_nanos > 1'000'000)
-                    std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_nanos));
+            ++sent;
+            total_sent.fetch_add(1, std::memory_order_relaxed);
+            if (sent % commit_every == 0) flush();
+            if (rate_limited) {
+                // Deadline for the row just sent (sent is 1-based). Sleep only while ahead of
+                // schedule; the 1ms floor coalesces many rows into one sleep at high rates.
+                const uint64_t target_nanos = static_cast<uint64_t>(sent * interval_nanos);
+                const uint64_t elapsed_nanos = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - pace_start)
+                        .count());
+                if (target_nanos > elapsed_nanos) {
+                    const uint64_t sleep_nanos = target_nanos - elapsed_nanos;
+                    if (sleep_nanos > 1'000'000)
+                        std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_nanos));
+                }
+            } else if (args.delay_ms > 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(args.delay_ms));
             }
-        } else if (args.delay_ms > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(args.delay_ms));
         }
+        flush();
+    };
+
+    const std::string conf = build_ingest_conf(args, worker_id);
+    if (is_qwp) {
+        // Since client 7.x a QWP/WebSocket line_sender no longer hands out row buffers.
+        // Row-by-row QWP goes through a pool: borrow a store-and-forward sender, and
+        // its new_buffer() returns a QWP buffer with the same table/symbol/column/at API.
+        questdb::pool db{conf};
+        auto sender = db.borrow_sender();
+        auto buffer = sender.new_buffer();
+        send_rows(buffer, [&] { sender.flush(buffer); });
+        // Ack barrier over everything published, so "finished" means server-acknowledged.
+        sender.wait(qi::qwpws_ack_level::ok);
+    } else {
+        auto sender = qi::line_sender::from_conf(qi::utf8_view{conf});
+        auto buffer = sender.new_buffer();
+        send_rows(buffer, [&] { sender.flush(buffer); });
     }
-    sender.flush(buffer);
-    if (is_qwp) sender.close_drain();  // drain un-acked store-and-forward frames
     std::printf("Sender %u finished sending %llu events\n", worker_id,
                 static_cast<unsigned long long>(sent));
 }

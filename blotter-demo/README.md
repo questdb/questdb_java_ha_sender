@@ -1,14 +1,13 @@
 # One-command live blotter demo
 
-A self-contained Docker demo: QuestDB with **LIVE VIEW**, the **questdb 5.0 Python
-client**, a synthetic price feed, and the terminal blotter rendering on top of a
-live view. Your colleague needs **nothing but Docker** — no Python, no client
+A self-contained Docker demo: QuestDB with a **live view**, the **questdb Python
+client**, a synthetic price feed, and the terminal blotter rendering on top of the
+live view. Whoever runs it needs **nothing but Docker**: no Python, no client
 install.
 
-Nothing is built from source anymore: QuestDB comes from the official `nightly`
-image (the first images to ship `LIVE VIEW`), and the client installs from PyPI
-(`questdb==5.0.0`). The only image `build` does is layer the feed/blotter scripts
-onto `python:3.12-slim` — a few seconds.
+QuestDB comes from the official `questdb/questdb:10.2.0` image and the client
+installs from PyPI (`questdb==6.1.0`). The only image `build` does is layer the
+feed/blotter scripts onto `python:3.12-slim`, which takes a few seconds.
 
 ## Run it
 
@@ -27,7 +26,7 @@ docker compose down             # stop QuestDB
 
 ## Running it again
 
-Once the `demo` image exists and the `nightly` image is pulled, every
+Once the `demo` image exists and the QuestDB image is pulled, every
 `docker compose run --rm demo` just starts containers, so repeat runs are fast —
 the only cost is a few seconds of JVM startup as QuestDB cold-starts (the
 `--rm`/`down` flow disposes the container each time, so the table, live view, and
@@ -35,7 +34,8 @@ history start fresh on every run — intended for a demo). A rebuild only happen
 you edit `feed.py`, `blotter.py`, or `entrypoint.sh` — and even then only the cheap
 COPY layers re-run.
 
-To get a newer QuestDB, re-pull the moving tag: `docker compose pull questdb`.
+To try a newer QuestDB, change the `image:` tag in `docker-compose.yml` and run
+`docker compose pull questdb`.
 
 If a `docker compose down` reports "network still in use", a run container lingered
 from a Ctrl+C; clear it with `docker compose down --remove-orphans`.
@@ -44,7 +44,7 @@ from a Ctrl+C; clear it with `docker compose down --remove-orphans`.
 
 This demo creates: one built image (`blotter-demo-demo`), a network and containers,
 a little build cache (the pip layer), and two base images it pulls
-(`python:3.12-slim`, `questdb/questdb:nightly`).
+(`python:3.12-slim`, `questdb/questdb:10.2.0`).
 
 **Removing an image is not destructive the way deleting a volume is** — any image
 can be re-pulled on demand, so the worst case of over-removing is a re-download
@@ -74,7 +74,7 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' | sort > ~/blotter-demo-imag
 only if this demo pulled it):
 
 ```bash
-for img in python:3.12-slim questdb/questdb:nightly; do
+for img in python:3.12-slim questdb/questdb:10.2.0; do
   grep -qxF "$img" ~/blotter-demo-images-before.txt || docker rmi "$img"
 done
 ```
@@ -84,7 +84,7 @@ Either leave them, or just remove both — re-pulling is harmless (no data loss)
 it only costs a download if another project needs them later:
 
 ```bash
-docker rmi python:3.12-slim questdb/questdb:nightly
+docker rmi python:3.12-slim questdb/questdb:10.2.0
 ```
 
 ### Step 3 — reclaim the build cache
@@ -107,12 +107,11 @@ all projects**, not just this demo — only run it if you genuinely mean machine
 
 ## What it does
 
-1. **`questdb`** — the official `questdb/questdb:nightly` image, the first to ship
-   `LIVE VIEW`. Reachable from the host at **http://localhost:19000** (console +
+1. **`questdb`** — the official `questdb/questdb:10.2.0` image. Reachable from the host at **http://localhost:19000** (console +
    `/exec`); this host port is deliberately 19000, not 9000, so it never collides
    with a local QuestDB. The blotter reaches the server internally over the compose
    network at `questdb:9000`.
-2. **`demo`** — `python:3.12-slim` + `pip install questdb==5.0.0 polars pyarrow`,
+2. **`demo`** — `python:3.12-slim` + `pip install questdb==6.1.0 polars pyarrow`,
    then:
    - waits for QuestDB,
    - `curl` creates `core_price_demo` (base table) and `core_price_lv` (live view),
@@ -130,9 +129,8 @@ FROM core_price_demo
 WINDOW w AS (PARTITION BY symbol ORDER BY timestamp ANCHOR DAILY '00:00');
 ```
 
-`START FROM NOW` is required by this build (the view tracks data from creation
-time onward). A live view serves results from memory, so ingested rows appear
-immediately; `FLUSH EVERY` is only the disk-commit cadence and does not gate what
+`START FROM NOW` makes the view track data from its creation onward. A live view
+serves results from memory, so ingested rows appear immediately; `FLUSH EVERY` is only the disk-commit cadence and does not gate what
 the blotter sees. Visible motion comes from the **feed** flushing to the base
 table often.
 
@@ -168,28 +166,12 @@ refreshed at `--rate` Hz.
 
 | Component | Source | Version |
 | --- | --- | --- |
-| QuestDB server | `questdb/questdb:nightly` | first images with `LIVE VIEW` (merged 2026-08, commit `73685fa`) |
-| Python client | PyPI `questdb` | `5.0.0` |
-
-`:nightly` is a **moving tag** — every pull may bring a newer build, so
-reproducibility is weaker than a fixed version. For a "colleague runs it once" demo
-that is fine. To freeze it, pin the `image:` in `docker-compose.yml` by digest
-(`questdb/questdb@sha256:…`).
-
-## When QuestDB 10.0 ships
-
-`LIVE VIEW` is expected in the **10.0** stable release. Once it lands, swap the
-moving nightly tag for the pinned release in `docker-compose.yml`:
-
-```yaml
-    image: questdb/questdb:10.0
-```
-
-That is the only change — everything else already uses released components.
+| QuestDB server | `questdb/questdb` | `10.2.0` |
+| Python client | PyPI `questdb` | `6.1.0` |
 
 ## Sharing without a rebuild
 
-To hand a colleague an image that needs no build at all, either push to a registry
+To hand someone an image that needs no build at all, either push to a registry
 (`docker compose build && docker compose push`, after adding `image:` names) or
 `docker save`/`docker load` a tarball. Both are architecture-specific — an amd64
 image runs under emulation on Apple Silicon. Letting them `docker compose build`

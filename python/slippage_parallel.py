@@ -14,7 +14,7 @@ needed: the day's bounds are known, so the split is pure arithmetic.
     ILP_TOKEN=... python slippage_parallel.py [readers]
     QDB_CONF="ws::addr=localhost:9000;" python slippage_parallel.py 8
 
-Needs the questdb 5.0 client plus polars and pyarrow.
+Needs the questdb client 5.0 or later, plus polars and pyarrow.
 """
 import os
 import sys

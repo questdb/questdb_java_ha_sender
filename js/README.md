@@ -19,63 +19,52 @@ changes.
 
 ## Install
 
-Two dependencies: the QWP client, and TradingView Lightweight Charts for the OHLC
-tab. No framework, no bundler, no build step — the page is plain ES modules.
+Two dependencies: the QWP client (`@questdb/nodejs-client` **5.0.0** from npm) and
+TradingView Lightweight Charts for the OHLC tab. No framework, no bundler, no build step: the
+page is plain ES modules. The client needs **Node 20.18.1 or newer**.
 
-### 1. Build the client from source
+```sh
+cd js
+npm install
+```
 
-`@questdb/nodejs-client` is not published yet, so it has to be built. Clone it
-anywhere you like; `$CLIENT` below stands for wherever that is.
+The panels and the OHLC tab query the FX tables `fx_trades`, `market_data` and `core_price`;
+create and feed them with [fx-data-generator](https://github.com/javier/fx-data-generator).
+
+### Using a local client build
+
+To try an unreleased client branch, build it and point the dependency at the build:
 
 ```sh
 git clone https://github.com/questdb/nodejs-questdb-client.git
 cd nodejs-questdb-client
 CLIENT=$(pwd)
+pnpm install                                   # at the repo ROOT: the build tools live there
+pnpm --filter @questdb/nodejs-client build     # writes packages/nodejs-client/dist/
 
-corepack enable && corepack prepare pnpm@10.12.4 --activate   # or: npm i -g pnpm
-pnpm install                                                  # needs Node >= 20.18.1
-pnpm --filter @questdb/nodejs-client build
-```
-
-Three things that bite:
-
-- **`pnpm install` at the repo ROOT is required first.** `bunchee`, `rollup` and
-  `typescript` are devDependencies of the workspace, so building from inside
-  `packages/nodejs-client` cannot resolve them.
-- **Node must be 20.18.1 or newer**, which the package enforces. Distro Node is
-  often 18 — check `node --version` before blaming the build.
-- The build writes `packages/nodejs-client/dist/`, which is what this app consumes.
-
-### 2. Point this app at it
-
-```sh
 cd /path/to/questdb_java_ha_sender/js
 npm pkg set dependencies.@questdb/nodejs-client="file:$CLIENT/packages/nodejs-client"
 npm install
 ```
 
-That rewrites one line of `package.json` to a path that is local to your machine.
-**Do not commit it** — the committed value is whatever the last person's layout
-happened to be, and it is expected to be wrong for you.
+That rewrites `package.json` to a path local to your machine, so do not commit it.
 
-### 3. Rebuilding the client afterwards
+This matters whenever you are comparing client builds, because getting it wrong produces an
+A/B that silently compares a build against itself:
 
-This matters whenever you are comparing client branches, because getting it wrong
-produces an A/B that silently compares a build against itself.
-
-- **With npm**, a `file:` dependency is installed as a SYMLINK. Rebuild the client,
-  restart the server, done.
-- **With pnpm**, it is a hard-linked COPY under `node_modules/.pnpm/`. A rebuild
-  writes new files, which breaks the link, so the app keeps running the old build —
-  and `pnpm install --force` will not fix it, because the dependency's version has
-  not changed. Either re-add it with pnpm's `link:` protocol, which does symlink:
+- **With npm**, a `file:` dependency is installed as a SYMLINK. Rebuild the client, restart
+  the server, done.
+- **With pnpm**, it is a hard-linked COPY under `node_modules/.pnpm/`. A rebuild writes new
+  files, which breaks the link, so the app keeps running the old build, and
+  `pnpm install --force` will not fix it because the dependency's version has not changed.
+  Either re-add it with pnpm's `link:` protocol, which does symlink:
 
   ```sh
   pnpm add "@questdb/nodejs-client@link:$CLIENT/packages/nodejs-client"
   ```
 
-  or delete `node_modules` and install again. Note `link:` is a pnpm/yarn protocol;
-  npm ignores it silently and installs nothing, so do not commit that either.
+  or delete `node_modules` and install again. `link:` is a pnpm/yarn protocol; npm ignores
+  it silently and installs nothing, so do not commit that either.
 
 **Verify, every time, before trusting a measurement.** The two hashes must match:
 
@@ -145,10 +134,11 @@ landed within noise of each other at every reader count, across three repeated r
 `chunk_rows` exists only to keep one statement inside QuestDB's `query.timeout`, not
 to tune throughput.
 
-**A no-BigInt timestamp accessor did not help.** Reading every row's timestamp via
-`getLong()`, via a primitive-returning `getLongNumber()`, and not at all, all came out
-identical (7.67M / 7.64M / 7.60M) next to the database: per-row cost is not the limit
-there. It is worth something on localhost, where it is.
+**A no-BigInt timestamp accessor did not help.** On an experimental client build that
+added a primitive-returning `getLongNumber()`, reading every row's timestamp via
+`getLong()`, via `getLongNumber()`, and not at all all came out identical
+(7.67M / 7.64M / 7.60M) next to the database: per-row cost is not the limit there. It is
+worth something on localhost, where it is. The accessor is not in the released client.
 
 **A chart cannot tick faster than the data becomes visible, and that is a property of
 the WRITER.** With a sender on the default `auto_flush_interval=1000`, the newest
@@ -179,6 +169,6 @@ If the chart still looks wrong, read the freshness tile: it reports how far behi
 newest row is, the measured updates per second, the round trip, and how long since a
 new candle, which is enough to tell these causes apart.
 
-**Materialized views may not be readable.** `bbo_1s` and `core_price_1s` return
-`Access denied` for the `kafka` user on the demo cluster, so the app reads base
+**Materialized views may not be readable.** On QuestDB Enterprise, a user without read
+permission on `bbo_1s` and `core_price_1s` gets `Access denied`, so the app reads the base
 tables.

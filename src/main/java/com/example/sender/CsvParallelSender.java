@@ -33,10 +33,10 @@ import java.util.zip.GZIPInputStream;
 
 public class CsvParallelSender {
 
-    // Defaults mirror your Python script
-    // The HA cluster's three nodes, so a bare run without --addrs already exercises failover.
-    // These are VPC-internal addresses: reachable from the sender host inside the VPC, not from
-    // outside it.
+    // Defaults mirror the Python port (python/csv_parallel_sender.py), except --addrs.
+    // The default --addrs is the three-node HA cluster this sender was tested on, so a bare run
+    // there exercises failover. They are VPC-internal addresses, unreachable from anywhere else:
+    // pass --addrs for your own servers (e.g. --addrs localhost:9000).
     private static final String DEFAULT_ADDRS =
             "172.31.42.41:9000,172.31.41.35:9000,10.0.0.8:9000";
     private static final long DEFAULT_TOTAL_EVENTS = 1_000_000L;
@@ -853,7 +853,7 @@ public class CsvParallelSender {
                     msg = "auth failed for " + host;
                     break;
                 // NOTE: no RECONNECT_BUDGET_EXHAUSTED case on purpose. That kind was dropped from
-                // the client's SenderConnectionEvent.Kind in newer builds (e.g. 1.3.6-SNAPSHOT), so
+                // the client's SenderConnectionEvent.Kind in newer builds (1.3.6 and later), so
                 // switching on it fails to compile there. If a client still emits it, the default
                 // branch below narrates it generically.
                 case DISCONNECTED:
@@ -1249,7 +1249,7 @@ public class CsvParallelSender {
             if (c instanceof QwpAuthFailedException) {
                 final QwpAuthFailedException a = (QwpAuthFailedException) c;
                 return " -- auth rejected (HTTP " + a.getStatusCode() + "): bad/expired credentials"
-                        + " or missing permission; check --token or --user/--password";
+                        + " or missing permission; check --token or --username/--password";
             }
             if (c instanceof WebSocketUpgradeException) {
                 final WebSocketUpgradeException w = (WebSocketUpgradeException) c;
@@ -1259,7 +1259,7 @@ public class CsvParallelSender {
                 }
                 if (w.getStatusCode() == 400) {
                     return " -- HTTP 400 on the upgrade: likely a missing or malformed ILP auth token"
-                            + " (e.g. an unset token env var); check --token or --user/--password";
+                            + " (e.g. an unset token env var); check --token or --username/--password";
                 }
             }
         }

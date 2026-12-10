@@ -5,9 +5,9 @@ It replays a CSV of trades in a loop across N worker threads over QuestDB's QWP
 (WebSocket/UDP) and ILP/HTTP transports, with a probe that reads back the latest ingested
 timestamp and the serving node's live role.
 
-Built on the QuestDB Python client **5.0**, which wraps the same C/Rust client as the
-other ports. The 5.0 shape: `questdb.connect()` returns one pooled `QuestDB` handle that
-queries, bulk-loads DataFrames and lends row senders; `questdb.Sender` is the standalone
+Built on the QuestDB Python client (tested with **6.1.0** from PyPI; the API used here dates
+from 5.0), which wraps the same C/Rust client as the other ports. The 5.0+ shape:
+`questdb.connect()` returns one pooled `QuestDB` handle that queries, bulk-loads DataFrames and lends row senders; `questdb.Sender` is the standalone
 connection-level API for point-to-point ILP/HTTP, ILP/TCP and QWP/UDP. (The old
 `from questdb.ingress import Client` split is gone; `questdb.ingress` still imports as a
 deprecated 4.x shim.)
@@ -36,6 +36,12 @@ The four `slippage*.py` scripts are the same query with different egress shapes,
 contrast them: buffer-everything vs streaming, one connection vs several. `tca_live.py` is the
 one to reach for if you want a dashboard rather than a one-shot result.
 
+**Data for the FX demos.** `tca_live.py`, the `slippage*.py` scripts and `run_blotter.sh` query
+the FX tables `fx_trades`, `market_data` and `core_price`. Create and feed them with
+[fx-data-generator](https://github.com/javier/fx-data-generator). The `slippage*.py` scripts
+read the server from `QDB_ADDR`, whose default is our
+[test cluster](../README.md#defaults-point-at-our-test-cluster): set it to your own host.
+
 **Row-by-row vs columnar.** `sender.row()` in a Python loop is the *slowest* path: every cell
 crosses the Python/Cython boundary under the GIL (the client's own perf notes call it "~16x
 slower" than the columnar bulk path). `db.dataframe` ships whole Arrow columns to the
@@ -50,7 +56,7 @@ window will pin the buffer in memory and can OOM the host.
 # Fast columnar ingestion (recommended for volume):
 python csv_columnar_sender.py \
   --addrs host:9000 --total-events 100000000 \
-  --num-senders 2 --chunk-rows 100000 --csv ../trades.csv \
+  --num-senders 2 --chunk-rows 100000 --csv ../trades20250728.csv.gz \
   --token "$QDB_TOKEN" --tls-verify unsafe_off
 ```
 
@@ -66,64 +72,39 @@ buffers, does ~52 MB/s). Two levers:
   goes through instead of being clamped. It is runtime-only (resets on reboot); persist via
   `/etc/sysctl.d/` if you want it permanent.
 - Prefer **multiple senders** (`--num-senders`): the cap is per connection, so parallel
-  connections multiply throughput (~11M rows/s with 2 connections same-zone EC2 in the
-  client team's tests, vs ~4M with 1). The tuning affects egress too, so it also speeds up
+  connections multiply throughput (~11M rows/s with 2 connections same-zone on EC2 in our
+  tests, vs ~4M with 1). The tuning affects egress too, so it also speeds up
   `read_bench.py` on a high-RTT link.
 
-## Important: the client must be built from source
+## Install
 
-Client **5.0.0** is unreleased, so it is not on PyPI yet (`questdb` 4.x on PyPI is ILP-only:
-`Protocol` has just `Tcp/Tcps/Http/Https`, no `QuestDB`/`connect`/`QueryResult`). The QWP
-transports (`ws`/`wss`/`udp`), the `questdb.connect()` query/ingest handle and the egress
-reader live on the **`jh_experiment_new_ilp`** branch of
-[`py-questdb-client`](https://github.com/questdb/py-questdb-client), which bumps the bundled
-C client to the QWP + egress build. You must build that branch.
-
-Requirements: **Python 3.12 or 3.13** (3.10+ works, but avoid CPython **3.14 + PyArrow 25.x**,
-which segfaults on a threaded worker-first Arrow allocation - an upstream PyArrow/3.14 bug, not
-the client; stay on a stable PyArrow 23.x/24.x), a Rust toolchain (`cargo`), and a C compiler.
-Build steps (a git worktree keeps your `main` checkout untouched):
+The client is on PyPI. Tested with `questdb` **6.1.0**, which needs Python 3.10 or later and
+a QuestDB server 10 or later:
 
 ```bash
-cd ~/prj/python/py-questdb-client
-git worktree add --detach /tmp/pyqdb_v5 origin/jh_experiment_new_ilp
-cd /tmp/pyqdb_v5
-git submodule update --init --recursive   # bundled c-questdb-client (QWP + egress)
-
-python3.12 -m venv /tmp/pyqdb_venv
-/tmp/pyqdb_venv/bin/pip install -U pip "cython>=3.1.2" "setuptools>=80.9.0" numpy pandas polars pyarrow
-/tmp/pyqdb_venv/bin/pip install -e .   # compiles Cython + the Rust FFI
+python3 -m venv .venv
+.venv/bin/pip install "questdb==6.1.0" numpy pandas polars pyarrow
 ```
 
-**Self-signed certs / `tls_verify=unsafe_off`.** 5.0 keeps the `insecure-skip-verify`
-Cargo feature **out of the default build** (disabling cert verification is a footgun that
-must never ship in a wheel). If you connect over `wss` to a server with a self-signed cert
-and use `--tls-verify unsafe_off`, you will otherwise hit
-`The "insecure-skip-verify" feature is not enabled`. Opt in at build time with an env var:
+`pandas`, `polars` and `pyarrow` are only needed for the dataframe paths. Avoid CPython
+**3.14 with PyArrow 25.x**: that combination segfaulted on a threaded worker-first Arrow
+allocation in our tests (an upstream PyArrow bug, not the client).
 
-```bash
-QUESTDB_INSECURE_SKIP_VERIFY=1 pip install -e . --force-reinstall --no-deps
-```
-
-Keep build isolation on (do **not** add `--no-build-isolation`): the build cythonizes
-`_client.pyx` against the pinned build-time numpy, and forcing it to use a venv whose numpy
-differs fails with `_PyUFuncObject_GET_ITEM_DATA` / `PyDataType_TYPEOBJ` compile errors. The
-env var still reaches the isolated build. (The alternative to `unsafe_off` is to trust the
-cert properly via `tls_roots`/`tls_ca`.)
+**Self-signed certs.** `--tls-verify unsafe_off` works with the PyPI wheel. The safer
+alternative is to trust the certificate with `tls_roots`/`tls_ca`.
 
 Verify:
 
 ```python
 import questdb
-from questdb import Protocol, QuestDB          # top-level in 5.0 (was questdb.ingress.Client)
+from questdb import Protocol
 print(questdb.__version__, hasattr(questdb, 'connect'))
-# -> 5.0.0 True
+# -> 6.1.0 True
 print([p for p in dir(Protocol) if not p.startswith('_')])
 # -> ['Http', 'Https', 'Tcp', 'Tcps', 'Udp', 'Ws', 'Wss']
 ```
 
-Then run the scripts with that interpreter (`/tmp/pyqdb_venv/bin/python`). `pandas`, `polars`,
-and `pyarrow` are only needed for the dataframe paths.
+Then run the scripts with that interpreter (`.venv/bin/python`).
 
 ## Transports (`--protocol`)
 
@@ -139,7 +120,7 @@ and `pyarrow` are only needed for the dataframe paths.
 ## Run
 
 ```bash
-/tmp/pyqdb_venv/bin/python csv_parallel_sender.py \
+.venv/bin/python csv_parallel_sender.py \
   --protocol qwp \
   --addrs localhost:9000 \
   --total-events 100000 \
@@ -150,7 +131,7 @@ and `pyarrow` are only needed for the dataframe paths.
   --csv ../trades20250728.csv.gz
 ```
 
-Flags mirror the Java/Rust ports: `--addrs`, `--token`/`--username`/`--password`,
+Flags mirror the Java/Rust ports (no `--connect-timeout-ms` or `--close-flush-timeout-ms` here; `--timestamp-from-file` and `--enterprise` are presence flags): `--addrs`, `--token`/`--username`/`--password`,
 `--total-events`, `--delay-ms`, `--rate`, `--num-senders`, `--retry-timeout`, `--csv`,
 `--timestamp-from-file`, `--seconds-offset`, `--protocol`, `--sender-id`,
 `--store-forward-dir`, `--batch-size`, `--batches-per-transaction`, `--probe-interval-ms`,
@@ -193,7 +174,7 @@ flat however long it runs.
 
 ```bash
 python tca_live.py --conf "ws::addr=localhost:9000;"
-ILP_TOKEN=... python tca_live.py --addr 172.31.42.41:9000 --symbol EURUSD
+ILP_TOKEN=... python tca_live.py --addr host:9000 --symbol EURUSD
 ```
 
 The layout is organised around the **delay** each measurement needs. Anything looking forward
@@ -227,7 +208,7 @@ the `+-1m` panel renders at ~400 columns. On a narrower terminal use `--view piv
 `dataframe_demo.py` shows the columnar paths the row sender does not:
 
 ```bash
-/tmp/pyqdb_venv/bin/python dataframe_demo.py --addr localhost:9000 --csv ../trades20250728.csv.gz --rows 5000
+.venv/bin/python dataframe_demo.py --addr localhost:9000 --csv ../trades20250728.csv.gz --rows 5000
 ```
 
 - **DDL** via `db.execute(sql)` — run-and-drain (drops the table), no HTTP `/exec` side channel.
@@ -243,7 +224,7 @@ the `+-1m` panel renders at ~400 columns. On a narrower terminal use `--view piv
 
 ## Differences from the Java/Rust ports
 
-- **The client is pre-release / build-from-source** (see above) — not `pip install questdb`.
+- **Install from PyPI** (see [Install](#install)).
 - **One handle for QWP, plus a standalone `Sender`.** `questdb.connect()` returns a pooled
   `QuestDB` handle that queries (`db.query`), runs DDL (`db.execute`), bulk-loads DataFrames
   (`db.dataframe`) and lends row senders (`db.sender()`). The columnar scripts and the probe use

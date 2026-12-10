@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Read the last N rows of a table with the Java QWP reader (com.example.reader.ReadBench).
 #
-# With no arguments it runs the demo read against $QDB_ADDR (default: all three cluster
-# nodes, so failover is exercised),
-# authenticating with $ILP_TOKEN. With arguments, they are passed straight to ReadBench:
+# With no arguments it runs the demo read against $QDB_ADDR, authenticating with $ILP_TOKEN.
+# The $QDB_ADDR default is the three-node cluster this was tested on (VPC-internal addresses,
+# unreachable from anywhere else), so set QDB_ADDR or pass --addr for your own servers. With arguments, they are passed straight to ReadBench:
 #
 #   ./query_table.sh trades --addr h1:9000,h2:9000 --limit 200000000 \
 #       --token "$ILP_TOKEN" --tls-verify unsafe_off --readers 8 --sample 5

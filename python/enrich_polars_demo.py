@@ -40,7 +40,7 @@ Usage:
 By default the target table is dropped and recreated on each run; pass ``--keep``
 to append instead. ``--limit`` defaults to the latest 200 million rows by designated
 timestamp, streamed ascending so re-ingest stays in timestamp order. Requires the
-questdb 5.0 client (see README.md).
+questdb client 5.0 or later (see README.md).
 """
 
 import argparse

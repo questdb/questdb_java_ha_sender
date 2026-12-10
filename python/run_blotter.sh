@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Live blotter. Set your token first (export ILP_TOKEN=<token>), then: ./run_blotter.sh
 # Edit the params below directly.
+#
+# As committed it targets the three-node cluster this was tested on (VPC-internal addresses,
+# unreachable from anywhere else): replace --addr with your own hosts. core_price is created
+# and fed by https://github.com/javier/fx-data-generator, and core_price_lv is a live view
+# over it. ../blotter-demo/entrypoint.sh has a working CREATE LIVE VIEW to adapt, or point
+# --table at core_price directly.
 
 python blotter.py \
     --table core_price_lv \

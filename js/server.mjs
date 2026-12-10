@@ -92,7 +92,7 @@ const token = tokenFile ? (await readFile(tokenFile, "utf8")).trim() : null;
 // when one is unreachable, so naming every node is how read HA is exercised rather than
 // merely claimed.
 //
-//   --scheme wss --addrs enterprise-primary:9000,172.31.42.41:9000,10.0.0.8:9000
+//   --scheme wss --addrs node-a:9000,node-b:9000,node-c:9000
 //
 // tls_verify defaults to unsafe_off because these clusters present self-signed certificates;
 // it is applied only to wss, announced at startup, and --tls-verify on restores checking.

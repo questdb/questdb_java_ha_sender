@@ -18,7 +18,7 @@ the whole result. That backpressure reaches the server through QWP's flow contro
     ILP_TOKEN=... python slippage_parallel_stream.py [readers]
     QDB_CONF="ws::addr=localhost:9000;" python slippage_parallel_stream.py 8
 
-Needs the questdb 5.0 client plus polars and pyarrow.
+Needs the questdb client 5.0 or later, plus polars and pyarrow.
 """
 import os
 import queue

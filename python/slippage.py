@@ -4,7 +4,7 @@
     ILP_TOKEN=... python slippage.py            # defaults to QDB_ADDR below
     QDB_ADDR=host:9000 ILP_TOKEN=... python slippage.py
 
-Needs the questdb 5.0 client plus polars and pyarrow (to_polars needs both).
+Needs the questdb client 5.0 or later, plus polars and pyarrow (to_polars needs both).
 Swap to_polars for to_pandas if you want pandas instead.
 """
 import os

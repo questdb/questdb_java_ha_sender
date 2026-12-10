@@ -8,11 +8,8 @@
 
 services:
   questdb:
-    # QuestDB nightly ships LIVE VIEW (merged 2026-08, commit 73685fa; not yet in a
-    # stable release or the :latest image). Swap to questdb/questdb:10.0 once 10.0
-    # ships. `:nightly` is a moving tag, so reproducibility is weaker than a pin — fine
-    # for a demo; pin by digest if you need it frozen.
-    image: questdb/questdb:nightly
+    # A pinned stable release, so every run gets the same server.
+    image: questdb/questdb:10.2.0
     ports:
       # Host 19000 -> container 9000. Deliberately NOT 9000 on the host: that is
       # the default QuestDB port, and a local QuestDB there would collide. The

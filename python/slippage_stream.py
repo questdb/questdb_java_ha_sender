@@ -8,7 +8,7 @@ rather than after the last one lands.
     ILP_TOKEN=... python slippage_stream.py
     QDB_ADDR=host:9000 ILP_TOKEN=... python slippage_stream.py
 
-Needs the questdb 5.0 client plus polars and pyarrow.
+Needs the questdb client 5.0 or later, plus polars and pyarrow.
 """
 import os
 

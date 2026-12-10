@@ -13,7 +13,7 @@ Example (the default 500M rows/day over ~1.54 days is ~771M rows):
     python backfill.py --addr host:9000 --num-senders 4 \
         --token "$QDB_TOKEN" --tls-verify unsafe_off
 
-Requires the questdb 5.0 client (see README.md).
+Requires the questdb client 5.0 or later (see README.md).
 """
 
 import argparse

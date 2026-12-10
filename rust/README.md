@@ -22,10 +22,9 @@ and Python clients too.
 
 ## Build
 
-The client is a **path dependency** on a local `c-questdb-client` checkout, expected at
-`../../../questdb/c-questdb-client/questdb-rs` (i.e. `~/prj/questdb/c-questdb-client`
-alongside `~/prj/java/questdb_java_ha_sender`). Adjust the path in `Cargo.toml` if your
-checkout is elsewhere. The QWP wire protocol must match the target server build.
+The client is `questdb-rs` **7.3.0** from crates.io, with the `sync-sender-qwp-udp` and
+`insecure-skip-verify` features added to the defaults (see `Cargo.toml`). The QWP wire protocol
+must match the target server build.
 
 ```
 cargo build --release
@@ -72,7 +71,7 @@ a server-side `SELECT count() FROM trades` after a run.
 | `--num-senders` | `10` | Worker threads (one `Sender` each). |
 | `--retry-timeout` | `360000` | `retry_timeout` (ILP) / `reconnect_max_duration_millis` (QWP). |
 | `--csv` | `./trades20250728.csv.gz` | `.csv` or `.csv.gz`; needs `symbol,side,price,amount[,timestamp]`. |
-| `--timestamp-from-file` | `false` | Use the CSV timestamp column instead of "now". |
+| `--timestamp-from-file` | off | Presence flag: use the CSV timestamp column instead of "now". |
 | `--seconds-offset` | `0` | Shift each timestamp by N seconds. |
 | `--protocol` | `qwp` | `qwp` \| `qwpudp` \| `ilp`. |
 | `--sender-id` | `ha_sender` | Store-and-forward key base; each worker gets `<sender-id>-<worker>`. |
@@ -80,7 +79,7 @@ a server-side `SELECT count() FROM trades` after a run.
 | `--batch-size` | `10000` | Rows per flush. QWP commits every `batch-size × batches-per-transaction`; UDP/ILP flush every `batch-size`. |
 | `--batches-per-transaction` | `10` | QWP transaction size, in batches. |
 | `--probe-interval-ms` | `1000` | Probe poll interval (QWP/WebSocket only; `0` disables). |
-| `--enterprise` | `false` | Request durable acks (Enterprise only). |
+| `--enterprise` | off | Presence flag: request durable acks (Enterprise only). |
 | `--zone` | `eu-west-1` | Preferred zone for the query client / probe. |
 
 ## Pacing: `--delay-ms` vs `--rate`

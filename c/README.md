@@ -5,26 +5,28 @@ across N worker threads over QuestDB's QWP (WebSocket/UDP) and ILP/HTTP transpor
 probe that reads back the latest ingested timestamp and the serving node's live role.
 
 Built on the C/C++ client headers from
-[`c-questdb-client`](https://github.com/questdb/c-questdb-client) (`line_sender.hpp` for
-ingestion, `line_reader.hpp` for the egress query client) — the same C/Rust core the Rust and
-Python ports use. C++17.
+[`c-questdb-client`](https://github.com/questdb/c-questdb-client) (`qwp_sender.hpp` for
+QWP/WebSocket ingestion, `line_sender.hpp` for ILP and QWP/UDP, `qwp_reader.hpp` for the egress
+query client), the same C/Rust core the Rust and Python ports use. C++17.
 
 ## Build
 
-Requires a `c-questdb-client` checkout (v7.0.0+ / `main`, which has QWP + the egress reader), a
-Rust toolchain (`cargo`, pulled in via the bundled Corrosion), a C++17 compiler, and zlib. The
-project builds the client as a CMake subdirectory (Corrosion compiles the Rust FFI), so point it
-at your checkout:
+Requires git, a Rust toolchain (`cargo`, used by the client's bundled Corrosion to compile its
+Rust FFI), a C++17 compiler, and zlib. CMake fetches
+[`c-questdb-client`](https://github.com/questdb/c-questdb-client) release **7.3.0** from GitHub
+and builds it as a subproject:
 
 ```bash
-cmake -B build -S . -DQUESTDB_CLIENT_DIR=/path/to/c-questdb-client
+cmake -B build -S .
 cmake --build build -j
 ```
 
-`QUESTDB_CLIENT_DIR` defaults to `~/prj/questdb/c-questdb-client`. The CMake forces
-`QUESTDB_ENABLE_READER=ON` (the query client / probe) and `QUESTDB_ENABLE_INSECURE_SKIP_VERIFY=ON`
-(`tls_verify=unsafe_off`). The binary is `build/csv_parallel_sender`. The QWP wire protocol must
-match the target server build.
+The first configure clones the client with its submodules, which takes a few minutes. Pick
+another release with `-DQUESTDB_CLIENT_VERSION=<tag>`, or build against a local checkout with
+`-DQUESTDB_CLIENT_DIR=/path/to/c-questdb-client`. The CMake keeps
+`QUESTDB_ENABLE_INSECURE_SKIP_VERIFY=ON` (`tls_verify=unsafe_off`); the egress reader used by
+the probe is always part of the client. The binary is `build/csv_parallel_sender`. The QWP wire
+protocol must match the target server build.
 
 ## Transports (`--protocol`)
 
@@ -89,11 +91,15 @@ the `--addrs` hosts.
 - **No auto-flush** (like Rust; unlike Java/Python) — the C/C++ client has none, so batching is
   driven purely by explicit `flush()` at the same boundaries as the other ports.
 - **Both the sender and reader use the `ws`/`wss` scheme** (like Rust; `qwpws`/`qwpwss` are the
-  deprecated aliases — the client maps `ws`->QwpWs, `wss`->QwpWss). Python still requires `qwpws`
-  because its binding does not yet accept the `ws`/`wss` aliases.
+  deprecated aliases — the client maps `ws`->QwpWs, `wss`->QwpWss), as the Python port does too.
+- **No `--connect-timeout-ms` or `--close-flush-timeout-ms`** (the Java-only flags).
 - Row values from the CSV are validated UTF-8 via `utf8_view` at build time (throws on invalid
   input); fixed column names use the `_cn` / `_tn` literals.
-- Threads via `std::thread`, one `line_sender` per worker (unique `sender_id` + spill dir).
+- Threads via `std::thread`, one sender per worker (unique `sender_id` + spill dir). Since
+  client 7.x a QWP/WebSocket `line_sender` no longer hands out row buffers, so for `qwp` each
+  worker opens a `questdb::pool`, borrows a store-and-forward sender, and fills the row buffer
+  that sender's `new_buffer()` returns. The worker ends with `wait(qwpws_ack_level::ok)`, so
+  "finished" means every row was acknowledged. ILP and QWP/UDP still use a `line_sender`.
 
 ## Validated
 

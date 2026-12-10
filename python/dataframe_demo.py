@@ -19,7 +19,7 @@ QWP/UDP needs; over ``ws``/``wss`` they route to the same direct columnar path.)
 Usage:
     python dataframe_demo.py [--addr localhost:9000] [--csv ../trades20250728.csv.gz] [--rows 5000]
 
-Requires the questdb 5.0 client (see README.md).
+Requires the questdb client 5.0 or later (see README.md).
 """
 
 import argparse

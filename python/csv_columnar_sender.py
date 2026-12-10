@@ -39,7 +39,7 @@ Usage:
         [--timestamp-from-file] \
         [--token TOK | --username U --password P] [--tls-verify on|unsafe_off]
 
-Requires the questdb 5.0 client (see README.md).
+Requires the questdb client 5.0 or later (see README.md).
 """
 
 import argparse

@@ -13,10 +13,10 @@ Same query params as blotter.py: --table (+ --where/--limit) or a verbatim --que
 poll rate. Open the printed URL. Ctrl+C to quit.
 
     python web_blotter.py --table core_price_lv --where "symbol='EURUSD'" --limit -20 --rate 5 \
-        --addr host:9000 --token-file ~/prj/python/ent_tokens.txt --token-label disaster \
+        --addr host:9000 --token-file ~/tokens.txt --token-label mycluster \
         --tls-verify unsafe_off [--port 8080]
 
-Requires the questdb 5.0 client (see README.md).
+Requires the questdb client 5.0 or later (see README.md).
 """
 
 import argparse

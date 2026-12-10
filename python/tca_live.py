@@ -21,7 +21,7 @@ already happened. Same data, different tradeoff between completeness and latency
     ILP_TOKEN=... python tca_live.py --addr host:9000
     python tca_live.py --conf "ws::addr=localhost:9000;"
 
-Needs the questdb 5.0 client plus polars and pyarrow.
+Needs the questdb client 5.0 or later, plus polars and pyarrow.
 """
 import argparse
 import os

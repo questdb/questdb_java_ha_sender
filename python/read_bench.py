@@ -58,7 +58,7 @@ Usage:
         [--split rows|time] [--chunks N] \
         [--token TOK | --username U --password P] [--tls] [--tls-verify on|unsafe_off]
 
-Requires the questdb 5.0 client (see README.md).
+Requires the questdb client 5.0 or later (see README.md).
 """
 
 import argparse

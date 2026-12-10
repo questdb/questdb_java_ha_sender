@@ -9,13 +9,12 @@ name = "csv_parallel_sender"
 path = "src/main.rs"
 
 [dependencies]
-# The Rust/C client, built locally from the c-questdb-client checkout. Default features
-# already enable every sync sender (TCP, HTTP, QWP/UDP, QWP/WebSocket) plus webpki roots
-# and the ring crypto backend; we add the egress reader (for the probe / query client),
-# zstd result decompression, and insecure-skip-verify (for tls_verify=unsafe_off).
-questdb-rs = { path = "../../../questdb/c-questdb-client/questdb-rs", features = [
-    "sync-reader-ws",
-    "compression-zstd",
+# The Rust/C client from crates.io. Default features enable the TCP, HTTP and QWP/WebSocket
+# senders, the QWP query reader with zstd result decompression (for the probe), webpki roots
+# and the ring crypto backend. We add the QWP/UDP sender and insecure-skip-verify (for
+# tls_verify=unsafe_off).
+questdb-rs = { version = "7.3.0", features = [
+    "sync-sender-qwp-udp",
     "insecure-skip-verify",
 ] }
 clap = { version = "4", features = ["derive"] }

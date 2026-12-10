@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use clap::Parser;
 use questdb::egress::column::ColumnView;
 use questdb::egress::reader::{BatchView, Reader};
-use questdb::egress::FailoverEvent;
+use questdb::egress::FailoverResetEvent;
 use questdb::ingress::{Sender, TimestampNanos};
 
 const PROBE_QUERY: &str = "select timestamp from trades limit -1";
@@ -562,11 +562,11 @@ fn run_probe(args: &Args, stop: &AtomicBool) {
 }
 
 /// Run PROBE_QUERY and return the last non-null timestamp (micros), if any.
-fn read_latest_ts(reader: &mut Reader) -> Result<Option<i64>, questdb::egress::Error> {
+fn read_latest_ts(reader: &mut Reader) -> Result<Option<i64>, questdb::Error> {
     let mut latest: Option<i64> = None;
     let mut cursor = reader
         .prepare(PROBE_QUERY)
-        .on_failover_reset(|ev: &FailoverEvent| {
+        .on_failover_reset(|ev: &FailoverResetEvent| {
             println!(
                 "[query client] failed over {} -> {} (attempt {})",
                 ev.failed_addr, ev.new_addr, ev.attempts
@@ -588,7 +588,7 @@ fn read_latest_ts(reader: &mut Reader) -> Result<Option<i64>, questdb::egress::E
 /// Run STATUS_QUERY and pull current_role / target_role out of the result by column name.
 fn read_switch_status(
     reader: &mut Reader,
-) -> Result<(Option<String>, Option<String>), questdb::egress::Error> {
+) -> Result<(Option<String>, Option<String>), questdb::Error> {
     let mut current: Option<String> = None;
     let mut target: Option<String> = None;
     let mut cursor = reader.prepare(STATUS_QUERY).execute()?;

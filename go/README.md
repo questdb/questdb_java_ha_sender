@@ -7,18 +7,17 @@ goroutines **and** runs a concurrent probe that queries the latest ingested
 timestamp and the serving node's role — ingest and query at the same time, with
 HA (per-worker store-and-forward + multi-host failover).
 
-## Build note (unreleased QWP)
+## Build
 
-The full QWP transport (store-and-forward, typed errors, failover, query client)
-is on the client's `main` but **not in a published tag yet** (it landed after
-`v4.2.0`). `go.mod` therefore has a `replace` pointing at a local checkout:
-
-```
-replace github.com/questdb/go-questdb-client/v4 => /Users/j/prj/go/go-questdb-client
-```
-
-Adjust that path for your machine (or drop it once a v4.x with QWP ships). Needs
+Uses the published `github.com/questdb/go-questdb-client/v4` **v4.3.1**, which includes the
+full QWP transport (store-and-forward, typed errors, failover and the query client). Needs
 Go 1.23+.
+
+```bash
+go build .
+```
+
+Transports are `qwp` (default) and `ilp`. Unlike the other ports there is no `qwpudp` here.
 
 ## Run
 
@@ -40,10 +39,12 @@ go run . -protocol ilp -addrs localhost:9000 -total-events 100000 -num-senders 2
 Key flags mirror the sibling ports: `-addrs`, `-token`/`-username`/`-password`,
 `-total-events`, `-num-senders`, `-csv`, `-timestamp-from-file`, `-batch-size`,
 `-batches-per-transaction`, `-sender-id`, `-store-forward-dir`, `-retry-timeout`,
-`-probe-interval-ms`, `-enterprise`, `-zone`, `-tls-verify`, `-delay-ms`.
+`-probe-interval-ms`, `-enterprise`, `-zone`, `-tls-verify`, `-delay-ms`. `go run . -h`
+lists them with their defaults. Some defaults differ from Java: `-num-senders 4`,
+`-delay-ms 0`, `-store-forward-dir /tmp/qdb-sf-go`, and no `-zone`. `-timestamp-from-file`
+and `-enterprise` are presence flags.
 
 The run prints **submitted** (client-side, published to the cursor engine) vs.
 **acknowledged** (server-durable, confirmed via `FlushAndGetSequence` +
-`AwaitAckedFsn`). That distinction is QWP-specific — see
-`QWP_vs_ILP_in_Go.md` (kept at the TSBS repo root) for the full contrast, which
-is written to hand to an agent adapting TSBS ingestion to QWP.
+`AwaitAckedFsn`). That distinction is specific to QWP: ILP over HTTP has no per-frame
+acknowledgement to wait for.

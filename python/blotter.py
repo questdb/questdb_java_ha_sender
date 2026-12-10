@@ -28,7 +28,7 @@ Usage:
         order by timestamp desc limit 50) select *, avg(bid_price) over (partition by symbol) \
         as avg50 from x" --addr host:9000 --token TOK --tls-verify unsafe_off
 
-Requires the questdb 5.0 client (see README.md). Ctrl+C to quit.
+Requires the questdb client 5.0 or later (see README.md). Ctrl+C to quit.
 """
 
 import argparse

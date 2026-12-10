@@ -13,8 +13,7 @@ Replays a CSV of trades in a loop across N worker threads over one of three tran
                  unauthenticated, single-endpoint, best-effort (no ack, no failover).
   * ``ilp``    - the legacy ILP/HTTP transport.
 
-Requires the questdb 5.0 client (see README.md); the current PyPI release does not
-expose QWP or the query handle.
+Requires the questdb client 5.0 or later from PyPI (see README.md).
 """
 
 import argparse

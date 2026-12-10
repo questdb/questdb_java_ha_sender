@@ -13,8 +13,8 @@
 //                       [--chunks 500000,5000000] [--readers 1,4,16]
 //                       [--projection all|epoch-long|no-timestamp]
 //
-//   node bench-scan.mjs 172.31.42.41:9000,172.31.41.35:9000 20000000 \
-//       --token-file ~/qwp_token.txt.spx
+//   node bench-scan.mjs h1:9000,h2:9000 20000000 \
+//       --token-file ~/token.txt
 //
 // The hot path is deliberately identical to the app's: count rows, touch no values.
 import { readFileSync } from "node:fs";
