@@ -1,25 +1,79 @@
 # Sample Sender with Multiple Hosts for HA Ingestion
 
+## Client implementations
+
+This project is a QuestDB high-availability sender. The **Java** implementation in this
+repository is the **reference**. It is ported, in parity, to:
+
+- [`rust/`](./rust) - Rust port.
+- [`python/`](./python) - Python port, plus dataframe, read-benchmark, blotter and TCA demos.
+- [`c/`](./c) - C/C++ port.
+- [`go/`](./go) - Go port.
+
+Rust, Python and C/C++ share the same C/Rust client core. Each port mirrors the Java design
+(CSV replay loop, per-worker senders, failover, store-and-forward, and the probe). Per-language
+build steps and client differences (for example, auto-flush is present in Java and Python but
+not in Rust or C/C++) are documented in that folder's `README.md`.
+
+Also in this repository:
+
+- [`js/`](./js) - a browser dashboard (live TCA, streaming scan, OHLC) over the Node.js QWP client.
+- [`blotter-demo/`](./blotter-demo) - a one-command Docker demo of a live blotter.
+- `ReadBench` and [`query_table.sh`](./query_table.sh) - a Java QWP read benchmark (see
+  [Read benchmark](#read-benchmark-readbench)).
+- [`TelemetryReadme.md`](./TelemetryReadme.md) - the same sender for network telemetry data.
+- [`qdb-primary-watchdog.sh`](./qdb-primary-watchdog.sh) - a primary failover watchdog for
+  QuestDB Enterprise (see [Primary failover watchdog](#primary-failover-watchdog)).
+- [`boost_tcp.sh`](./boost_tcp.sh) - Linux TCP buffer tuning for high-throughput runs (see
+  [`python/README.md`](./python/README.md)).
+
+The rest of this document describes the reference Java implementation.
+
+### Tested versions
+
+Every port builds against the latest published client:
+
+| Port | Client | Version |
+| --- | --- | --- |
+| Java | `org.questdb:questdb-client` (Maven Central) | 1.3.12 |
+| Rust | `questdb-rs` (crates.io) | 7.3.0 |
+| C/C++ | `c-questdb-client` (fetched from GitHub by CMake) | 7.3.0 |
+| Python | `questdb` (PyPI) | 6.1.0 |
+| Go | `github.com/questdb/go-questdb-client/v4` | v4.3.1 |
+| Node.js | `@questdb/nodejs-client` (npm) | 5.0.0 |
+
+The latest QuestDB server at the time of writing is 10.2.0. The Python client 6.x needs
+QuestDB 10 or later.
+
+### Defaults point at our test cluster
+
+The senders and demos were tested against a three-node QuestDB Enterprise HA cluster on AWS.
+Where a default host list appears in the code or the scripts
+(`172.31.42.41:9000,172.31.41.35:9000,10.0.0.8:9000`), it is that cluster's VPC-internal
+addresses, kept so that a bare run there exercises failover. They are unreachable from
+anywhere else: always pass your own hosts (`--addrs localhost:9000`, `--addr`, or `QDB_ADDR`).
+
+### Sample data
+
+- `trades20250728.csv.gz` (columns `symbol, side, price, amount, timestamp`) is one day,
+  2025-07-28, of the crypto `trades` table on the public demo at
+  [demo.questdb.io](https://demo.questdb.io). It is the default `--csv` of every port.
+  [Regenerating the replay CSV](#regenerating-the-replay-csv) fetches a fresh snapshot.
+- `cisco_baseline_500gbps.csv.gz` is the telemetry sample; see
+  [`TelemetryReadme.md`](./TelemetryReadme.md) for its source and license.
+- The TCA, slippage and blotter demos (`python/`, `js/`) query the FX tables `fx_trades`,
+  `market_data` and `core_price`. Create and feed them with
+  [fx-data-generator](https://github.com/javier/fx-data-generator).
+
 ## Compile
 
-`mvn  -DskipTests clean package`
+`mvn -DskipTests clean package`
 
-The QuestDB client version is a Maven property (`questdb.client.version`, default
-`1.3.6-SNAPSHOT`). This build **requires** it: the QWP transport and the lifecycle
-`switch` features used here (`switch status`, the current connection-event set) are
-not stable in earlier clients. `1.3.6-SNAPSHOT` is **not on Maven Central** — install
-it locally first, from the `feat/connect-timeout` branch of `java-questdb-client`:
-
-```
-# in a checkout of java-questdb-client on feat/connect-timeout:
-mvn -DskipTests clean install
-```
-
-Then build this project normally (`mvn -DskipTests clean package`), or pin another
-build with `-Dquestdb.client.version=...`. The QWP (WebSocket) wire protocol **must
-match the target server build** — a mismatch is not reported cleanly; it surfaces as
-`unknown msg_kind 0x18` or `invalid column type code: 0x0`, or as rows silently not
-landing.
+The QuestDB client version is a Maven property (`questdb.client.version`, default `1.3.12`,
+from Maven Central). Pin another build with `-Dquestdb.client.version=...`. The QWP
+(WebSocket) wire protocol **must match the target server build**. A mismatch is not reported
+cleanly: it surfaces as `unknown msg_kind 0x18` or `invalid column type code: 0x0`, or as rows
+silently not landing.
 
 ## Usage Example
 
@@ -41,10 +95,126 @@ java -jar target/ilp_sender-1.0-SNAPSHOT.jar \
 --batches-per-transaction 10
 ```
 
+### Flags
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `--addrs` | the test cluster (see [above](#defaults-point-at-our-test-cluster)) | Comma-separated `host:port` list. `:9000` for `qwp` and `ilp`, `:9007` for `qwpudp`. |
+| `--token` | none | Bearer token (QuestDB Enterprise). |
+| `--username` / `--password` | none | Basic auth, instead of `--token`. |
+| `--protocol` | `qwp` | `qwp`, `qwpudp` or `ilp`. See [Transport](#transport---protocol). |
+| `--total-events` | `1000000` | Rows to send across all workers. The CSV is replayed in a loop. |
+| `--num-senders` | `10` | Worker threads, one sender each. |
+| `--csv` | `./trades20250728.csv.gz` | CSV to replay; `.gz` is detected by extension. |
+| `--delay-ms` | `50` | Sleep after every row, per worker. See [Pacing](#pacing---delay-ms-vs---rate). |
+| `--rate` | `0` (off) | Target aggregate rows/s; overrides `--delay-ms`. |
+| `--timestamp-from-file` | `false` | `true` uses the CSV timestamps instead of now. Takes a value. |
+| `--seconds-offset` | `0` | Shift timestamps by this many seconds. See [Timestamps](#timestamps-and-throughput). |
+| `--retry-timeout` | `360000` | Overall retry budget in ms, both transports (below). |
+| `--connect-timeout-ms` | `3000` | Bound on a single connect attempt (`qwp` and probe). |
+| `--close-flush-timeout-ms` | `5000` | How long `close()` waits for unacknowledged frames after the final drain. Anything left is replayed by the next sender with the same `--sender-id`. |
+| `--sender-id`, `--store-forward-dir`, `--batch-size`, `--batches-per-transaction`, `--probe-interval-ms`, `--enterprise`, `--zone` | | `qwp` only; see [Transport](#transport---protocol). |
+
+Boolean flags (`--timestamp-from-file`, `--enterprise`) take a value in Java
+(`--enterprise true`). In the Rust, Python, C/C++ and Go ports they are presence flags
+(`--enterprise`).
+
 `--retry-timeout` (default `360000` ms) is the overall "keep retrying" budget and applies to
 **both** transports: it drives `retryTimeoutMillis` on ILP and `reconnectMaxDurationMillis` on
 QWP. That is a different timeout from `--connect-timeout-ms` (below), which bounds a single
 connect attempt.
+
+## Pacing: `--delay-ms` vs `--rate`
+
+Two mutually exclusive ways to throttle generation:
+
+- `--delay-ms` (default `50`): a fixed `Thread.sleep(delay)` after **every row**, per worker.
+  Simple, but a poor throttle at speed: `sleep()` has millisecond granularity (and often
+  over-sleeps), and the fixed per-row cost caps throughput. `--delay-ms 1` yields well under
+  1000 rows/s; `--delay-ms 0` runs flat out (millions/s).
+- `--rate` (default `0` = off): a **target aggregate rate in rows/second across all workers**.
+  Each worker paces itself to its share (`rate / num-senders`) against a deadline schedule,
+  sending rows back-to-back and sleeping only when it runs *ahead* of schedule (coalescing many
+  rows into one sleep). This hits high targets a per-row delay never could: `--rate 300000`
+  holds ~300k rows/s regardless of `--num-senders`.
+
+When `--rate > 0` it **takes precedence** and `--delay-ms` is ignored (a warning is printed if
+both are set). Measured on a local QuestDB: `--rate 5000` → 4.03 s for 20k rows (~4966/s);
+`--rate 300000` → 2.03 s for 600k rows (~296k/s), steady per-second progress at the target.
+
+### Regenerating the replay CSV
+
+Two scripts regenerate the replay CSV. **Both always export from the public demo box**
+(`https://demo.questdb.io/exp`) on purpose: the demo is *continuously ingesting live market
+data*, so every export is a fresh, recent-price snapshot rather than a stale file. You then
+**recreate the table locally** from that CSV and replay it for demos. The sender
+always writes into a table named **`trades`** locally, regardless of which demo table the CSV
+came from.
+
+- **`regenerate_csv.sh`** — pulls the crypto **`trades`** table (BTC-USDT, ...). Its
+  timestamp is microseconds.
+  ```
+  ./regenerate_csv.sh                   # -> trades.csv, 1,000,000 most-recent rows
+  ./regenerate_csv.sh trades.csv.gz     # gzip output (the loader reads .gz directly)
+  ./regenerate_csv.sh trades.csv 250000 # custom row count
+  ```
+- **`regenerate_csv_fx.sh`** — pulls the FX **`fx_trades`** table (EURCHF, AUDNZD, ...).
+  Two schema differences from the crypto table, both handled in the query
+  `select timestamp, symbol, side, price, quantity as amount from fx_trades order by timestamp desc limit N`:
+  its size column is **`quantity`**, aliased to **`amount`** so it matches the `trades` schema
+  the sender writes; and its designated timestamp is **`TIMESTAMP_NS`** (nanoseconds), not
+  micros (see [Nanosecond vs microsecond timestamps](#nanosecond-vs-microsecond-timestamps)).
+  ```
+  ./regenerate_csv_fx.sh                      # -> fx_trades.csv, 1,000,000 rows
+  ./regenerate_csv_fx.sh fx_trades.csv.gz     # gzipped
+  ./regenerate_csv_fx.sh fx_trades.csv 250000 # custom row count
+  ```
+
+Both export exactly `symbol, side, price, amount, timestamp` (the columns the sender reads),
+download to a temp file first so a failed fetch never clobbers a good CSV, and gzip-compress
+when the output path ends in `.gz` (the loader auto-detects `.gz`). Override `DEMO_HOST` only if
+you mirror the demo tables elsewhere.
+
+### Nanosecond vs microsecond timestamps
+
+The crypto `trades` table exports microsecond timestamps; the FX `fx_trades` table exports
+**nanosecond** timestamps (`TIMESTAMP_NS`, e.g. `...192508297Z`). This only ever matters with
+`--timestamp-from-file`; in the default replay mode the sender stamps `now()` and ignores the
+file timestamp entirely, so precision is irrelevant.
+
+**The generator sends timestamps at nanosecond resolution** (via `at(long, NANOS)`), and
+QuestDB stores them at the **target column's** resolution: a micros `TIMESTAMP` column silently
+truncates the extra digits, a `TIMESTAMP_NS` column keeps them. Cross-resolution replay is
+therefore safe in both directions and lands every row. Validated against a local QuestDB, 20k
+crypto + 20k FX rows each way (all 40k landing, no errors):
+
+| Local `trades` column | Replayed source | Stored as |
+| --- | --- | --- |
+| `timestamp` (micros) | crypto micros `...790999Z` | `...790999Z` |
+| `timestamp` (micros) | FX nanos `...192508297Z` | `...192508Z` (truncated to micros) |
+| `timestamp_ns` (nanos) | crypto micros `...790999Z` | `...790999000Z` |
+| `timestamp_ns` (nanos) | FX nanos `...192508297Z` | `...192508297Z` (**full nanos preserved**) |
+
+So if your local table is `TIMESTAMP_NS`, the FX source's nanosecond precision is preserved
+end-to-end; if it is micros, the sub-microsecond digits are truncated on store (lossless to the
+column's resolution, never an error). To recreate the local table at a given resolution,
+pre-create it before ingesting, e.g.:
+
+```sql
+-- microsecond trades table
+create table trades (symbol symbol, side symbol, price double, amount double,
+  trade_id varchar, timestamp timestamp) timestamp(timestamp) partition by day wal;
+
+-- nanosecond trades table (swap the timestamp type)
+create table trades (symbol symbol, side symbol, price double, amount double,
+  trade_id varchar, timestamp timestamp_ns) timestamp(timestamp) partition by day wal;
+```
+
+**If the table does not exist, the server auto-creates it as `TIMESTAMP_NS`** (nanosecond),
+because the generator sends nanosecond timestamps: the designated timestamp column is created
+at the resolution of the incoming value. Verified end-to-end: dropping `trades` and replaying
+the FX chunk with `--timestamp-from-file` recreated it with a `TIMESTAMP_NS` column holding the
+full `...192508297Z` value. Pre-create the table (above) if you want micros instead.
 
 ## Transport (`--protocol`)
 
@@ -231,16 +401,16 @@ wherever it surfaces (the `endpoint ... failed` line and the fatal `Sender N got
 string-matching, so it tells the causes apart:
 
 - **`QwpAuthFailedException` (HTTP 401/403)** — bad/expired credentials or missing permission:
-  `-- auth rejected (HTTP 401): bad/expired credentials or missing permission; check --token or --user/--password`
+  `-- auth rejected (HTTP 401): bad/expired credentials or missing permission; check --token or --username/--password`
 - **`WebSocketUpgradeException.isRoleMismatch()` (HTTP 421)** — the endpoint is a replica, i.e.
   no primary is available among `--addrs` to accept writes:
   `-- endpoint is not writable (role=REPLICA): no primary available among --addrs to accept writes`
 - **`WebSocketUpgradeException` status 400** — a missing or malformed token (e.g. an unset token
   env var); the server refuses the upgrade before it can return a 401:
-  `-- HTTP 400 on the upgrade: likely a missing or malformed ILP auth token (e.g. an unset token env var); check --token or --user/--password`
+  `-- HTTP 400 on the upgrade: likely a missing or malformed ILP auth token (e.g. an unset token env var); check --token or --username/--password`
 
 ```
-Sender 0 got error: io.questdb.client...WebSocketUpgradeException: WebSocket upgrade failed: HTTP/1.1 400 Bad request -- HTTP 400 on the upgrade: likely a missing or malformed ILP auth token (e.g. an unset token env var); check --token or --user/--password
+Sender 0 got error: io.questdb.client...WebSocketUpgradeException: WebSocket upgrade failed: HTTP/1.1 400 Bad request -- HTTP 400 on the upgrade: likely a missing or malformed ILP auth token (e.g. an unset token env var); check --token or --username/--password
 ```
 
 The **query client** (the probe) reports, prefixed `[query client]`:
@@ -364,6 +534,27 @@ What moved the needle, and what did not:
 
 Build the client to match the server (see [Compile](#compile)); these numbers used the
 QWP WebSocket transport.
+
+## Read benchmark (`ReadBench`)
+
+`com.example.reader.ReadBench` is the Java port of
+[`python/read_bench.py`](./python/read_bench.py): it reads the last N rows of a table over the
+QWP query client as fast as it allows and reports rows/s and throughput live. Rows are counted
+straight off the column batches, nothing is materialised, and the first and last `--sample`
+rows are printed at the end. `--addr` takes a comma-separated list for failover, and
+`--readers N` splits the range across N parallel readers.
+
+[`query_table.sh`](./query_table.sh) builds the jar if needed and runs it. Arguments are passed
+straight through:
+
+```bash
+./query_table.sh trades --addr localhost:9000 --limit 1000000 --readers 4 --sample 5
+./query_table.sh trades --addr h1:9000,h2:9000 --token-file ~/token.txt --tls-verify unsafe_off
+./query_table.sh --help
+```
+
+With no arguments it runs a demo read against `$QDB_ADDR`, defaulting to our
+[test cluster](#defaults-point-at-our-test-cluster), and needs `ILP_TOKEN` set.
 
 ## Primary failover watchdog
 
